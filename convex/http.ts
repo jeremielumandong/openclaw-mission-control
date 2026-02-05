@@ -50,7 +50,7 @@ function getAllowedOrigin(request: Request): string | null {
 http.route({
 	path: "/openclaw/dispatch",
 	method: "POST",
-	handler: httpAction(async (ctx, request) => {
+	handler: httpAction(async (_ctx, request) => {
 		const origin = getAllowedOrigin(request);
 		const corsHeaders: Record<string, string> = {
 			"Access-Control-Allow-Methods": "POST, OPTIONS",
