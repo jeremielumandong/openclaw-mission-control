@@ -1,9 +1,23 @@
 import { v } from "convex/values";
-import { mutation } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
 
 const SYSTEM_AGENT_NAME = "OpenClaw";
 // Tools that reliably indicate coding work (write excluded — it's used for markdown/docs too)
 const CODING_TOOLS = ["edit", "exec", "bash", "run", "process"];
+// Patterns in the agent response that indicate Claude CLI was spawned (still running)
+const CODING_DELEGATION_PATTERNS = [
+	/claude\s.*-p/i,
+	/claude\s.*--print/i,
+	/claude\s.*--dangerously/i,
+	/background.*true/i,
+	/sessionId/i,
+	/spawned.*claude/i,
+	/delegat.*claude/i,
+	/launched.*claude/i,
+	/running.*claude/i,
+	/background.*session/i,
+	/pty.*true.*claude/i,
+];
 
 function formatDuration(ms: number): string {
 	const seconds = Math.floor(ms / 1000);
@@ -21,7 +35,7 @@ function formatDuration(ms: number): string {
 	return `${seconds}s`;
 }
 
-export const receiveAgentEvent = mutation({
+export const receiveAgentEvent = internalMutation({
 	args: {
 		runId: v.string(),
 		action: v.string(),
@@ -149,35 +163,27 @@ export const receiveAgentEvent = mutation({
 
 			// Flag coding tool usage based on tool:start events
 			if (args.eventType === "tool:start" && args.message && !task.usedCodingTools) {
-				const toolMatch = args.message.match(/Using tool:\s*(\S+)/);
-				if (toolMatch && CODING_TOOLS.includes(toolMatch[1])) {
+				const toolMatch = args.message.match(/Using tool:\s*(\S+)/i);
+				if (toolMatch && CODING_TOOLS.includes(toolMatch[1].toLowerCase())) {
 					await ctx.db.patch(task._id, { usedCodingTools: true });
 				}
 			}
 		} else if (args.action === "end" && task) {
-			// Move to review if:
-			// - The agent asks a question (needs user feedback), or
-			// - Coding tools (edit, exec, bash) were used, or
-			// - Code-type documents were created for this task
-			// Otherwise, mark as done.
-			const needsFeedback = args.response ? args.response.includes("?") : false;
+			// Detect if the agent delegated to Claude CLI by checking:
+			// 1. The usedCodingTools flag (set by tool:start progress events)
+			// 2. The response text for Claude CLI delegation patterns
+			const responseHint = args.response
+				? CODING_DELEGATION_PATTERNS.some((p) => p.test(args.response!))
+				: false;
+			const delegatedToCli = task.usedCodingTools || responseHint;
 
-			let isCodingTask = task.usedCodingTools ?? false;
-			if (!isCodingTask) {
-				const codeDocs = await ctx.db
-					.query("documents")
-					.filter((q) =>
-						q.and(
-							q.eq(q.field("taskId"), task._id),
-							q.eq(q.field("type"), "code")
-						)
-					)
-					.first();
-				isCodingTask = codeDocs !== null;
-			}
-
-			const endStatus = needsFeedback || isCodingTask ? "review" : "done";
-			await ctx.db.patch(task._id, { status: endStatus });
+			// If delegated, keep in_progress (Claude CLI still running).
+			// Otherwise, move to review.
+			const endStatus = delegatedToCli ? "in_progress" : "review";
+			await ctx.db.patch(task._id, {
+				status: endStatus,
+				usedCodingTools: false, // Reset for next turn
+			});
 
 			// Calculate duration
 			const startTime = task.startedAt || task._creationTime;
@@ -185,12 +191,9 @@ export const receiveAgentEvent = mutation({
 			const durationStr = formatDuration(duration);
 
 			if (agent) {
-				// Include the response and duration in the completion message
-				const icon = needsFeedback ? "❓" : "✅";
-				let completionMsg = `${icon} **${needsFeedback ? "Needs Input" : "Completed"}** in **${durationStr}**`;
-				if (args.response) {
-					completionMsg += `\n\n${args.response}`;
-				}
+				const completionMsg = delegatedToCli
+					? `⚙️ **Delegated to Claude CLI** — still working (${durationStr} elapsed)${args.response ? `\n\n${args.response}` : ""}`
+					: `🔍 **Ready for review** in **${durationStr}**${args.response ? `\n\n${args.response}` : ""}`;
 
 				await ctx.db.insert("messages", {
 					taskId: task._id,
@@ -202,7 +205,9 @@ export const receiveAgentEvent = mutation({
 				await ctx.db.insert("activities", {
 					type: "status_update",
 					agentId: agent._id,
-					message: `${needsFeedback ? "needs input on" : "completed"} "${task.title}" in ${durationStr}`,
+					message: delegatedToCli
+						? `delegated "${task.title}" to Claude CLI`
+						: `completed step on "${task.title}" in ${durationStr}`,
 					targetId: task._id,
 				});
 			}

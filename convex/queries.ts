@@ -4,6 +4,8 @@ import { v } from "convex/values";
 export const listAgents = query({
 	args: {},
 	handler: async (ctx) => {
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) throw new Error("Unauthenticated");
 		return await ctx.db.query("agents").collect();
 	},
 });
@@ -11,6 +13,9 @@ export const listAgents = query({
 export const listTasks = query({
 	args: {},
 	handler: async (ctx) => {
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) throw new Error("Unauthenticated");
+
 		const tasks = await ctx.db.query("tasks").collect();
 
 		// Enrich tasks with last message time
@@ -40,6 +45,9 @@ export const listActivities = query({
 		taskId: v.optional(v.id("tasks")),
 	},
 	handler: async (ctx, args) => {
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) throw new Error("Unauthenticated");
+
 		let activitiesQuery = ctx.db.query("activities").order("desc");
 
 		if (args.agentId || args.type || args.taskId) {
@@ -100,6 +108,9 @@ export const listActivities = query({
 export const listMessages = query({
 	args: { taskId: v.id("tasks") },
 	handler: async (ctx, args) => {
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) throw new Error("Unauthenticated");
+
 		const messages = await ctx.db
 			.query("messages")
 			.filter((q) => q.eq(q.field("taskId"), args.taskId))
@@ -116,7 +127,7 @@ export const listMessages = query({
                 };
             })
         );
-        
+
         return enrichedMessages;
 	},
 });

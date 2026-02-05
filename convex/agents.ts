@@ -11,6 +11,9 @@ export const updateStatus = mutation({
     ),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const agent = await ctx.db.get(args.id);
     if (!agent) throw new Error("Agent not found");
 
@@ -30,6 +33,9 @@ export const createAgent = mutation({
     lore: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     return await ctx.db.insert("agents", {
       name: args.name,
       role: args.role,
@@ -56,6 +62,9 @@ export const updateAgent = mutation({
     lore: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const agent = await ctx.db.get(args.id);
     if (!agent) throw new Error("Agent not found");
 
@@ -74,6 +83,9 @@ export const updateAgent = mutation({
 export const deleteAgent = mutation({
   args: { id: v.id("agents") },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const agent = await ctx.db.get(args.id);
     if (!agent) throw new Error("Agent not found");
     await ctx.db.delete(args.id);

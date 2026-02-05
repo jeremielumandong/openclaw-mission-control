@@ -9,6 +9,9 @@ export const send = mutation({
     attachments: v.optional(v.array(v.id("documents"))),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 

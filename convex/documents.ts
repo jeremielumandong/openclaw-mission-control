@@ -4,6 +4,9 @@ import { mutation, query } from "./_generated/server";
 export const listByTask = query({
   args: { taskId: v.id("tasks") },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     return await ctx.db
       .query("documents")
       .filter((q) => q.eq(q.field("taskId"), args.taskId))
@@ -17,6 +20,9 @@ export const listAll = query({
     agentId: v.optional(v.id("agents")),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     let documents = await ctx.db.query("documents").order("desc").collect();
 
     if (args.type) {
@@ -48,6 +54,9 @@ export const listAll = query({
 export const getWithContext = query({
   args: { documentId: v.id("documents") },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const document = await ctx.db.get(args.documentId);
     if (!document) return null;
 
@@ -116,6 +125,9 @@ export const create = mutation({
     messageId: v.optional(v.id("messages")),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const docId = await ctx.db.insert("documents", {
       title: args.title,
       content: args.content,

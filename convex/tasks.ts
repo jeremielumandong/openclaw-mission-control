@@ -15,6 +15,9 @@ export const updateStatus = mutation({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
@@ -36,6 +39,9 @@ export const updateAssignees = mutation({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
@@ -59,6 +65,9 @@ export const createTask = mutation({
     borderColor: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const taskId = await ctx.db.insert("tasks", {
       title: args.title,
       description: args.description,
@@ -77,6 +86,9 @@ export const archiveTask = mutation({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
@@ -97,6 +109,9 @@ export const linkRun = mutation({
     openclawRunId: v.string(),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     await ctx.db.patch(args.taskId, {
       openclawRunId: args.openclawRunId,
       startedAt: Date.now(),
@@ -113,6 +128,9 @@ export const updateTask = mutation({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthenticated");
+
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
@@ -131,7 +149,7 @@ export const updateTask = mutation({
       fields.tags = args.tags;
       updates.push("tags");
     }
-    
+
     await ctx.db.patch(args.taskId, fields);
 
     if (updates.length > 0) {
