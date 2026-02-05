@@ -72,7 +72,7 @@ const MissionQueue: React.FC<MissionQueueProps> = ({ selectedTaskId, onSelectTas
 	const convex = useConvex();
 	const [activeTask, setActiveTask] = useState<Task | null>(null);
 
-	const currentUserAgent = agents?.find(a => a.name === "Manish");
+	const currentUserAgent = agents?.find(a => a.name === "Jeremie");
 
 	const sensors = useSensors(
 		useSensor(PointerSensor, {
@@ -131,22 +131,21 @@ const MissionQueue: React.FC<MissionQueueProps> = ({ selectedTaskId, onSelectTas
 		}
 	};
 
-	const buildAgentPreamble = (task: Task) => {
+	const buildPrompt = async (task: Task) => {
 		const assignee = task.assigneeIds.length > 0
 			? agents.find(a => a._id === task.assigneeIds[0])
 			: null;
-		if (!assignee) return "";
 
-		const parts: string[] = [];
-		if (assignee.systemPrompt) parts.push(`System Prompt:\n${assignee.systemPrompt}`);
-		if (assignee.character) parts.push(`Character:\n${assignee.character}`);
-		if (assignee.lore) parts.push(`Lore:\n${assignee.lore}`);
+		let prompt = "";
 
-		return parts.length > 0 ? parts.join("\n\n") + "\n\n---\n\n" : "";
-	};
-
-	const buildPrompt = async (task: Task) => {
-		let prompt = buildAgentPreamble(task);
+		// Direct assignment: tell the agent to execute the work, not just plan
+		prompt += `[MISSION CONTROL TASK]\n`;
+		if (assignee && assignee.name !== "Nyx" && assignee.name !== "Jeremie") {
+			prompt += `Assigned to: ${assignee.name}\n`;
+			prompt += `Do NOT delegate to sub-agents. Do NOT use sessions_spawn.\n`;
+			if (assignee.systemPrompt) prompt += `${assignee.systemPrompt}\n`;
+		}
+		prompt += `IMPORTANT: ALL coding MUST be done through Claude CLI. Launch it with: bash pty:true command:"claude -p --allowedTools 'Bash Edit Write Read Glob Grep WebFetch WebSearch Task' '<full task description>'" workdir:/path/to/project\nDo NOT use write, edit, or apply_patch tools directly on code files. Delegate ALL coding to Claude CLI. Do NOT just describe a plan or ask questions — EXECUTE immediately. You are fully autonomous.\n\n`;
 
 		prompt += task.description && task.description !== task.title
 			? `${task.title}\n\n${task.description}`
@@ -164,11 +163,11 @@ const MissionQueue: React.FC<MissionQueueProps> = ({ selectedTaskId, onSelectTas
 
 	const triggerAgent = async (taskId: Id<"tasks">, message: string) => {
 		try {
-			const res = await fetch("/hooks/agent", {
+			const siteUrl = import.meta.env.VITE_CONVEX_SITE_URL || "";
+			const res = await fetch(`${siteUrl}/openclaw/dispatch`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"Authorization": `Bearer ${import.meta.env.VITE_OPENCLAW_HOOK_TOKEN || ""}`,
 				},
 				body: JSON.stringify({
 					message,

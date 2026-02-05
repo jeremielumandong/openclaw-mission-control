@@ -45,7 +45,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({ taskId, onClose, onPr
   const linkRun = useMutation(api.tasks.linkRun);
 
   const task = tasks?.find((t) => t._id === taskId);
-  const currentUserAgent = agents?.find(a => a.name === "Manish");
+  const currentUserAgent = agents?.find(a => a.name === "Jeremie");
   
   const [description, setDescription] = useState("");
   const [isEditingDesc, setIsEditingDesc] = useState(false);
@@ -94,7 +94,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({ taskId, onClose, onPr
   };
 
   const docsById = useMemo(() => {
-    const map = new Map<string, (typeof resources)[number]>();
+    const map = new Map<string, NonNullable<typeof resources>[number]>();
     if (resources) {
       resources.forEach((doc) => {
         map.set(doc._id, doc);
@@ -138,12 +138,15 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({ taskId, onClose, onPr
       : null;
     if (!assignee) return "";
 
-    const parts: string[] = [];
-    if (assignee.systemPrompt) parts.push(`System Prompt:\n${assignee.systemPrompt}`);
-    if (assignee.character) parts.push(`Character:\n${assignee.character}`);
-    if (assignee.lore) parts.push(`Lore:\n${assignee.lore}`);
+    let preamble = `[MISSION CONTROL TASK]\n`;
+    if (assignee.name !== "Nyx" && assignee.name !== "Jeremie") {
+      preamble += `Assigned to: ${assignee.name}\n`;
+      preamble += `Do NOT delegate to sub-agents. Do NOT use sessions_spawn.\n`;
+      if (assignee.systemPrompt) preamble += `${assignee.systemPrompt}\n`;
+    }
+    preamble += `IMPORTANT: ALL coding MUST be done through Claude CLI. Launch it with: bash pty:true command:"claude -p --allowedTools 'Bash Edit Write Read Glob Grep WebFetch WebSearch Task' '<full task description>'" workdir:/path/to/project\nDo NOT use write, edit, or apply_patch tools directly on code files. Delegate ALL coding to Claude CLI. Do NOT just describe a plan or ask questions — EXECUTE immediately. You are fully autonomous.\n\n`;
 
-    return parts.length > 0 ? parts.join("\n\n") + "\n\n---\n\n" : "";
+    return preamble;
   };
 
   const handleResume = async () => {
@@ -190,11 +193,11 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({ taskId, onClose, onPr
 
     // Trigger the agent
     try {
-      const res = await fetch("/hooks/agent", {
+      const siteUrl = import.meta.env.VITE_CONVEX_SITE_URL || "";
+      const res = await fetch(`${siteUrl}/openclaw/dispatch`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${import.meta.env.VITE_OPENCLAW_HOOK_TOKEN || ""}`,
         },
         body: JSON.stringify({
           message: prompt,
