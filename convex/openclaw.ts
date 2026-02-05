@@ -3,8 +3,6 @@ import { mutation } from "./_generated/server";
 import { requireTenantId } from "./tenant";
 
 const SYSTEM_AGENT_NAME = "OpenClaw";
-// Tools that reliably indicate coding work (write excluded — it's used for markdown/docs too)
-const CODING_TOOLS = ["edit", "exec", "bash", "run", "process"];
 
 function formatDuration(ms: number): string {
 	const seconds = Math.floor(ms / 1000);
@@ -26,24 +24,18 @@ export const receiveAgentEvent = mutation({
 	args: {
 		runId: v.string(),
 		action: v.string(),
-		sessionKey: v.optional(v.union(v.string(), v.null())),
-		agentId: v.optional(v.union(v.string(), v.null())),
-		timestamp: v.optional(v.union(v.string(), v.null())),
-		error: v.optional(v.union(v.string(), v.null())),
-		prompt: v.optional(v.union(v.string(), v.null())),
-		source: v.optional(v.union(v.string(), v.null())),
-		message: v.optional(v.union(v.string(), v.null())),
-		response: v.optional(v.union(v.string(), v.null())),
-		eventType: v.optional(v.union(v.string(), v.null())),
-		document: v.optional(
-			v.object({
-				title: v.string(),
-				content: v.string(),
-				type: v.string(),
-				path: v.optional(v.string()),
-			})
-		),
+		sessionKey: v.optional(v.string()),
+		agentId: v.optional(v.string()),
+		timestamp: v.optional(v.string()),
+		error: v.optional(v.string()),
+		prompt: v.optional(v.string()),
+		source: v.optional(v.string()),
+		message: v.optional(v.string()),
+		response: v.optional(v.string()),
+		eventType: v.optional(v.string()),
 		tenantId: v.optional(v.string()),
+		agentRole: v.optional(v.string()),
+		agentAvatar: v.optional(v.string()),
 	},
 	handler: async (ctx, args) => {
 		const tenantId = args.tenantId;
@@ -55,25 +47,9 @@ export const receiveAgentEvent = mutation({
 		if (tenantId) {
 			taskQuery = taskQuery.filter((q) => q.eq(q.field("tenantId"), tenantId));
 		}
-		let task = await taskQuery.first();
+		const task = await taskQuery.first();
 		if (task && tenantId && !task.tenantId) {
 			await ctx.db.patch(task._id, { tenantId });
-		}
-
-		// Fallback: find by sessionKey (e.g. "agent:main:mission:<taskId>")
-		if (!task && args.sessionKey && tenantId) {
-			const match = args.sessionKey.match(/mission:(.+)$/);
-			if (match) {
-				const taskId = ctx.db.normalizeId("tasks", match[1]);
-				if (taskId) {
-					const candidate = await ctx.db.get(taskId);
-					if (candidate && candidate.tenantId === tenantId) {
-						task = candidate;
-						// Link the runId for future lookups
-						await ctx.db.patch(task._id, { openclawRunId: args.runId });
-					}
-				}
-			}
 		}
 
 		// Find or create system agent
@@ -110,6 +86,19 @@ export const receiveAgentEvent = mutation({
 				);
 			}
 			namedAgent = await namedAgentQuery.first();
+
+			// Auto-register if missing
+			if (!namedAgent) {
+				const newAgentId = await ctx.db.insert("agents", {
+					name: args.agentId,
+					role: args.agentRole || "Agent",
+					status: "active",
+					level: "SPC",
+					avatar: args.agentAvatar || "🤖",
+					tenantId,
+				});
+				namedAgent = await ctx.db.get(newAgentId);
+			}
 		}
 
 		const agent = namedAgent || systemAgent;
@@ -129,7 +118,7 @@ export const receiveAgentEvent = mutation({
 					status: "in_progress",
 					assigneeIds: agent ? [agent._id] : [],
 					tags: ["openclaw"],
-					sessionKey: args.sessionKey ?? undefined,
+					sessionKey: args.sessionKey,
 					openclawRunId: args.runId,
 					startedAt: now,
 					tenantId,
@@ -161,8 +150,8 @@ export const receiveAgentEvent = mutation({
 					startedAt: now,
 				});
 			} else {
-				// Update start time for existing task and reset coding tools flag
-				await ctx.db.patch(task._id, { startedAt: now, usedCodingTools: false });
+				// Update start time for existing task
+				await ctx.db.patch(task._id, { startedAt: now });
 			}
 		} else if (args.action === "progress" && task && agent) {
 			await ctx.db.insert("messages", {
@@ -172,38 +161,8 @@ export const receiveAgentEvent = mutation({
 				attachments: [],
 				tenantId,
 			});
-
-			// Flag coding tool usage based on tool:start events
-			if (args.eventType === "tool:start" && args.message && !task.usedCodingTools) {
-				const toolMatch = args.message.match(/Using tool:\s*(\S+)/);
-				if (toolMatch && CODING_TOOLS.includes(toolMatch[1])) {
-					await ctx.db.patch(task._id, { usedCodingTools: true });
-				}
-			}
 		} else if (args.action === "end" && task) {
-			// Move to review if:
-			// - The agent asks a question (needs user feedback), or
-			// - Coding tools (edit, exec, bash) were used, or
-			// - Code-type documents were created for this task
-			// Otherwise, mark as done.
-			const needsFeedback = args.response ? args.response.includes("?") : false;
-
-			let isCodingTask = task.usedCodingTools ?? false;
-			if (!isCodingTask) {
-				const codeDocs = await ctx.db
-					.query("documents")
-					.filter((q) =>
-						q.and(
-							q.eq(q.field("taskId"), task._id),
-							q.eq(q.field("type"), "code")
-						)
-					)
-					.first();
-				isCodingTask = codeDocs !== null;
-			}
-
-			const endStatus = needsFeedback || isCodingTask ? "review" : "done";
-			await ctx.db.patch(task._id, { status: endStatus });
+			await ctx.db.patch(task._id, { status: "done" });
 
 			// Calculate duration
 			const startTime = task.startedAt || task._creationTime;
@@ -212,8 +171,7 @@ export const receiveAgentEvent = mutation({
 
 			if (agent) {
 				// Include the response and duration in the completion message
-				const icon = needsFeedback ? "❓" : "✅";
-				let completionMsg = `${icon} **${needsFeedback ? "Needs Input" : "Completed"}** in **${durationStr}**`;
+				let completionMsg = `✅ **Completed** in **${durationStr}**`;
 				if (args.response) {
 					completionMsg += `\n\n${args.response}`;
 				}
@@ -229,7 +187,7 @@ export const receiveAgentEvent = mutation({
 				await ctx.db.insert("activities", {
 					type: "status_update",
 					agentId: agent._id,
-					message: `${needsFeedback ? "needs input on" : "completed"} "${task.title}" in ${durationStr}`,
+					message: `completed "${task.title}" in ${durationStr}`,
 					targetId: task._id,
 					tenantId,
 				});
@@ -259,42 +217,6 @@ export const receiveAgentEvent = mutation({
 					tenantId,
 				});
 			}
-		} else if (args.action === "document" && args.document && agent) {
-			// Create document linked to the task
-			const docId = await ctx.db.insert("documents", {
-				title: args.document.title,
-				content: args.document.content,
-				type: args.document.type,
-				path: args.document.path,
-				taskId: task?._id,
-				createdByAgentId: agent._id,
-				tenantId,
-			});
-
-			// Add activity for document creation
-			let activityMsg = `created document "${args.document.title}"`;
-			if (task) {
-				activityMsg += ` for "${task.title}"`;
-			}
-
-			await ctx.db.insert("activities", {
-				type: "document_created",
-				agentId: agent._id,
-				message: activityMsg,
-				targetId: task?._id,
-				tenantId,
-			});
-
-			// If there's an associated task, add a comment about the document
-			if (task) {
-				await ctx.db.insert("messages", {
-					taskId: task._id,
-					fromAgentId: agent._id,
-					content: `📄 Created document: **${args.document.title}**\n\nType: ${args.document.type}${args.document.path ? `\nPath: \`${args.document.path}\`` : ""}`,
-					attachments: [docId],
-					tenantId,
-				});
-			}
 		}
 	},
 });
@@ -312,7 +234,7 @@ export const sendTestEvent = mutation({
 			title,
 			description: "Test event created from Mission Control settings.",
 			status: "inbox",
-			assigneeIds: [systemAgent._id],
+			assigneeIds: [],
 			tags: ["openclaw", "test"],
 			openclawRunId: runId,
 			startedAt: now,
@@ -339,7 +261,6 @@ export const sendTestEvent = mutation({
 	},
 });
 
-// Minimal helper to keep system agent creation consistent.
 async function ensureSystemAgent(ctx: any, tenantId: string) {
 	let agentQuery = ctx.db
 		.query("agents")
